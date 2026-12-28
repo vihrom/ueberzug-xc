@@ -54,53 +54,50 @@ read_file_to_memory(const char *path, long *size_out)
 	return file_buf;
 }
 
-GifAnim *
-gif_load(const char *path, int target_w, int target_h)
+static int
+is_gif_data(const unsigned char *data, long size)
 {
-	unsigned char *file_buf;
-	unsigned char *raw_frames;
-	int *delays = NULL;
-	int img_w;
-	int img_h;
-	int num_frames;
+	return size >= 4 && memcmp(data, "GIF8", 4) == 0;
+}
+
+/* Frees delays on failure; on success ownership goes to the caller. */
+static unsigned char *
+decode_gif(const unsigned char *data, long size, int **delays, int *img_w,
+	   int *img_h, int *num_frames)
+{
 	int comp;
-	long size = 0;
+	unsigned char *raw = stbi_load_gif_from_memory(data, (int)size, delays,
+						       img_w, img_h, num_frames,
+						       &comp, CHANNELS_RGBA);
 
-	if (!path || target_w <= 0 || target_h <= 0)
-		return NULL;
-
-	file_buf = read_file_to_memory(path, &size);
-	if (!file_buf)
-		return NULL;
-
-	/* Quick check for GIF bytes ("GIF87a" or "GIF89a") */
-	if (memcmp(file_buf, "GIF8", 4) != 0) {
-		free(file_buf);
+	if (!raw || *num_frames <= 1 || *img_w <= 0 || *img_h <= 0) {
+		stbi_image_free(raw);
+		stbi_image_free(*delays);
+		*delays = NULL;
 		return NULL;
 	}
+	return raw;
+}
 
-	/* Decode raw GIF animation from memory buffer */
-	raw_frames = stbi_load_gif_from_memory(file_buf, (int)size, &delays,
-					       &img_w, &img_h, &num_frames,
-					       &comp, CHANNELS_RGBA);
-	free(file_buf);
-
-	if (!raw_frames || num_frames <= 1 || img_w <= 0 || img_h <= 0) {
-		if (raw_frames)
-			stbi_image_free(raw_frames);
-		if (delays)
-			stbi_image_free(delays);
-		return NULL;
+static int
+scale_frame(const unsigned char *src, int src_w, int src_h, unsigned char *dst,
+	    int dst_w, int dst_h)
+{
+	if (src_w == dst_w && src_h == dst_h) {
+		memcpy(dst, src, (size_t)dst_w * (size_t)dst_h * CHANNELS_RGBA);
+		return 1;
 	}
+	return stbir_resize_uint8_linear(src, src_w, src_h, 0, dst, dst_w,
+					 dst_h, 0, STBIR_RGBA) != NULL;
+}
 
-	/* Cap frame count to prevent excessive memory usage */
-	if (num_frames > MAX_GIF_FRAMES) {
-		num_frames = MAX_GIF_FRAMES;
-	}
-
-	GifAnim *anim = calloc(1, sizeof(GifAnim));
+/* Takes ownership of delays; frees everything on failure. */
+static GifAnim *
+build_anim(const unsigned char *raw, int img_w, int img_h, int *delays,
+	   int num_frames, int target_w, int target_h)
+{
+	GifAnim *anim = calloc(1, sizeof(*anim));
 	if (!anim) {
-		stbi_image_free(raw_frames);
 		stbi_image_free(delays);
 		return NULL;
 	}
@@ -110,47 +107,63 @@ gif_load(const char *path, int target_w, int target_h)
 	anim->num_frames = num_frames;
 	anim->cur_frame = 0;
 	anim->delays = delays;
-
-	anim->frames = (unsigned char **)malloc(sizeof(unsigned char *) *
-						(size_t)num_frames);
+	anim->frames = (unsigned char **)calloc((size_t)num_frames,
+						sizeof(*anim->frames));
 	if (!anim->frames) {
-		if (anim->delays)
-			stbi_image_free(anim->delays);
-		free(anim);
-		stbi_image_free(raw_frames);
+		gif_free(anim);
 		return NULL;
 	}
 
-	size_t orig_frame_bytes = (size_t)img_w * img_h * CHANNELS_RGBA;
-	size_t resized_frame_bytes =
-		(size_t)target_w * target_h * CHANNELS_RGBA;
+	size_t src_bytes = (size_t)img_w * (size_t)img_h * CHANNELS_RGBA;
+	size_t dst_bytes = (size_t)target_w * (size_t)target_h * CHANNELS_RGBA;
 
-	/* Pre-scale each frame to target window size */
 	for (int i = 0; i < num_frames; i++) {
-		anim->frames[i] = malloc(resized_frame_bytes);
-		if (!anim->frames[i]) {
-			for (int j = 0; j < i; j++)
-				free(anim->frames[j]);
-			free((void *)anim->frames);
-			if (anim->delays)
-				stbi_image_free(anim->delays);
-			free(anim);
-			stbi_image_free(raw_frames);
+		unsigned char *dst = malloc(dst_bytes);
+		anim->frames[i] = dst;
+		if (!dst || !scale_frame(raw + ((size_t)i * src_bytes), img_w,
+					 img_h, dst, target_w, target_h)) {
+			gif_free(anim);
 			return NULL;
 		}
+	}
+	return anim;
+}
 
-		if (img_w == target_w && img_h == target_h) {
-			memcpy(anim->frames[i],
-			       raw_frames + ((size_t)i * orig_frame_bytes),
-			       resized_frame_bytes);
-		} else {
-			stbir_resize_uint8_linear(
-				raw_frames + ((size_t)i * orig_frame_bytes),
-				img_w, img_h, 0, anim->frames[i], target_w,
-				target_h, 0, STBIR_RGBA);
-		}
+GifAnim *
+gif_load(const char *path, int target_w, int target_h)
+{
+	unsigned char *file_buf;
+	unsigned char *raw_frames;
+	int *delays = NULL;
+	int img_w = 0;
+	int img_h = 0;
+	int num_frames = 0;
+	long size = 0;
+	GifAnim *anim;
+
+	if (!path || target_w <= 0 || target_h <= 0)
+		return NULL;
+
+	file_buf = read_file_to_memory(path, &size);
+	if (!file_buf)
+		return NULL;
+
+	if (!is_gif_data(file_buf, size)) {
+		free(file_buf);
+		return NULL;
 	}
 
+	raw_frames = decode_gif(file_buf, size, &delays, &img_w, &img_h,
+				&num_frames);
+	free(file_buf);
+	if (!raw_frames)
+		return NULL;
+
+	if (num_frames > MAX_GIF_FRAMES)
+		num_frames = MAX_GIF_FRAMES;
+
+	anim = build_anim(raw_frames, img_w, img_h, delays, num_frames,
+			  target_w, target_h);
 	stbi_image_free(raw_frames);
 	return anim;
 }
@@ -160,14 +173,14 @@ gif_free(GifAnim *anim)
 {
 	if (!anim)
 		return;
-	for (int i = 0; i < anim->num_frames; i++) {
-		free(anim->frames[i]);
+
+	if (anim->frames) {
+		for (int i = 0; i < anim->num_frames; i++)
+			free(anim->frames[i]);
+		free((void *)anim->frames);
 	}
 
-	free((void *)anim->frames);
-
-	if (anim->delays)
-		stbi_image_free(anim->delays);
+	stbi_image_free(anim->delays);
 	free(anim);
 }
 
