@@ -19,12 +19,13 @@ typedef enum {
 	DEFAULT_CELL_WIDTH = 8,
 	DEFAULT_CELL_HEIGHT = 16,
 	COLOR_CHANNEL_MAX = 255,
-	BITS_PER_PIXEL_32 = 32
+	BITS_PER_PIXEL_32 = 32,
+	ERROR_TEXT_SIZE = 256 
 } X11BackendConfig;
 
 static Display *display = NULL;
 static Window win = 0;
-static GC gc = NULL;
+static GC draw_gc = NULL;
 static Colormap cmap = 0;
 static int screen;
 
@@ -42,7 +43,7 @@ typedef struct {
 static int
 x11_error_handler(Display *dpy, XErrorEvent *event)
 {
-	char err_msg[256];
+	char err_msg[ERROR_TEXT_SIZE];
 	XGetErrorText(dpy, event->error_code, err_msg, sizeof(err_msg));
 	fprintf(stderr, "X11 Error: %s (request code: %d)\n", err_msg,
 		event->request_code);
@@ -152,7 +153,7 @@ ensure_window_created(Visual *visual, int depth, int pixel_x, int pixel_y,
 	}
 
 	if (win != 0) {
-		gc = XCreateGC(display, win, 0, NULL);
+		draw_gc = XCreateGC(display, win, 0, NULL);
 	}
 }
 
@@ -290,7 +291,7 @@ render_frame_to_window(const unsigned char *rgba_buf, int pixel_width,
 				      pixel_width * 4);
 	if (ximage) {
 		XInitImage(ximage);
-		XPutImage(display, win, gc, ximage, 0, 0, 0, 0, pixel_width,
+		XPutImage(display, win, draw_gc, ximage, 0, 0, 0, 0, pixel_width,
 			  pixel_height);
 		XSync(display, False);
 		XDestroyImage(ximage);
@@ -386,9 +387,9 @@ x11_cleanup(void)
 	x11_hide_image();
 
 	if (display) {
-		if (gc != NULL) {
-			XFreeGC(display, gc);
-			gc = NULL;
+		if (draw_gc != NULL) {
+			XFreeGC(display, draw_gc);
+			draw_gc = NULL;
 		}
 		if (win != 0) {
 			XDestroyWindow(display, win);
