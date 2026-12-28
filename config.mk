@@ -20,8 +20,8 @@ BASE_CFLAGS = ${STDFLAG} -Wall -Wextra -Wpedantic -Wshadow -Werror
 MODE = PROD
 
 # Flag definitions for each mode
-PROD_CFLAGS = ${BASE_CFLAGS} -O2 -DNDEBUG -fstack-protector-strong -D_FORTIFY_SOURCE=3 -fPIE
-PROD_LDFLAGS = ${LIBS} -pie -s -Wl,-z,relro,-z,now
+PROD_CFLAGS = ${BASE_CFLAGS} -O2 -DNDEBUG -fstack-protector-strong -D_FORTIFY_SOURCE=3 -fPIE -flto
+PROD_LDFLAGS = ${LIBS} -pie -s -Wl,-z,relro,-z,now -flto
 
 DEV_CFLAGS = ${BASE_CFLAGS} -g -O0 -fno-omit-frame-pointer
 DEV_LDFLAGS = ${LIBS}
