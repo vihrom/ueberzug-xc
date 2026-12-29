@@ -1,5 +1,8 @@
 #include "json_parser.h"
 
+#include <ctype.h>
+#include <errno.h>
+#include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -10,31 +13,55 @@
 typedef enum {
 	JSON_MAX_TOKENS = 128,
 	JSON_ACTION_BUF_SIZE = 32,
+	JSON_KEY_BUF_SIZE = 64,
+	JSON_NUMBER_BUF_SIZE = 32,
+	JSON_UNICODE_ESCAPE_LEN = 6,
+	JSON_HEX_DIGITS = 4,
 	STRING_BASE_DECIMAL = 10,
-	HEX_RADIX = 16
+	HEX_LETTER_OFFSET = 10,
+	UTF8_ASCII_MAX = 0x80,
+	UTF8_2BYTE_MAX = 0x800,
+	UTF8_3BYTE_MAX = 0x10000,
+	UTF8_PAYLOAD_MASK = 0x3F,
+	UTF8_CONT_TAG = 0x80,
+	UTF8_2BYTE_TAG = 0xC0,
+	UTF8_3BYTE_TAG = 0xE0,
+	UTF8_4BYTE_TAG = 0xF0,
+	UTF8_SHIFT_1 = 6,
+	UTF8_SHIFT_2 = 12,
+	UTF8_SHIFT_3 = 18,
+	UTF16_HIGH_MIN = 0xD800,
+	UTF16_HIGH_MAX = 0xDBFF,
+	UTF16_LOW_MIN = 0xDC00,
+	UTF16_LOW_MAX = 0xDFFF,
+	UTF16_SUPPLEMENTARY_BASE = 0x10000,
+	UTF16_HIGH_SHIFT = 10
 } JsonParserConfig;
 
 static int
-json_skip_token(const jsmntok_t *tokens, int i)
+json_skip_token(const jsmntok_t *tokens, int count, int index)
 {
-	int next = i + 1;
-	if (tokens[i].type == JSMN_OBJECT) {
-		for (int n = 0; n < tokens[i].size; n++) {
-			next = json_skip_token(tokens, next);
-			next = json_skip_token(tokens, next);
+	if (index >= count)
+		return count;
+
+	int next = index + 1;
+	if (tokens[index].type == JSMN_OBJECT) {
+		for (int child = 0; child < tokens[index].size; child++) {
+			next = json_skip_token(tokens, count, next);
+			next = json_skip_token(tokens, count, next);
 		}
-	} else if (tokens[i].type == JSMN_ARRAY) {
-		for (int n = 0; n < tokens[i].size; n++) {
-			next = json_skip_token(tokens, next);
+	} else if (tokens[index].type == JSMN_ARRAY) {
+		for (int child = 0; child < tokens[index].size; child++) {
+			next = json_skip_token(tokens, count, next);
 		}
 	}
 	return next;
 }
 
 static char
-decode_simple_escape(char c)
+decode_simple_escape(char character)
 {
-	switch (c) {
+	switch (character) {
 	case '"':
 		return '"';
 	case '\\':
@@ -52,62 +79,103 @@ decode_simple_escape(char c)
 	case 't':
 		return '\t';
 	default:
-		return c;
+		return character;
 	}
+}
+
+static int
+parse_hex4(const char *src, unsigned int *out)
+{
+	unsigned int value = 0;
+	for (int idx = 0; idx < JSON_HEX_DIGITS; idx++) {
+		unsigned char character = (unsigned char)src[idx];
+		if (!isxdigit(character))
+			return 0;
+		unsigned int digit =
+			isdigit(character) ?
+				(unsigned int)(character - '0') :
+				(unsigned int)(tolower(character) - 'a' +
+					       HEX_LETTER_OFFSET);
+		value = (value << 4) | digit;
+	}
+	*out = value;
+	return 1;
 }
 
 static size_t
 encode_utf8(unsigned int codepoint, char *dest, size_t dest_idx,
 	    size_t dest_len)
 {
-	if (dest_idx + 3 >= dest_len)
-		return 0;
+	unsigned char out[4];
+	size_t len;
 
-	if (codepoint < 0x80) {
-		dest[dest_idx++] = (char)codepoint;
-	} else if (codepoint < 0x800) {
-		dest[dest_idx++] = (char)(0xC0 | (codepoint >> 6));
-		dest[dest_idx++] = (char)(0x80 | (codepoint & 0x3F));
-	} else if (codepoint < 0x10000) {
-		dest[dest_idx++] = (char)(0xE0 | (codepoint >> 12));
-		dest[dest_idx++] = (char)(0x80 | ((codepoint >> 6) & 0x3F));
-		dest[dest_idx++] = (char)(0x80 | (codepoint & 0x3F));
+	if (codepoint < UTF8_ASCII_MAX) {
+		out[0] = (unsigned char)codepoint;
+		len = 1;
+	} else if (codepoint < UTF8_2BYTE_MAX) {
+		out[0] = (unsigned char)(UTF8_2BYTE_TAG |
+					 (codepoint >> UTF8_SHIFT_1));
+		out[1] = (unsigned char)(UTF8_CONT_TAG |
+					 (codepoint & UTF8_PAYLOAD_MASK));
+		len = 2;
+	} else if (codepoint < UTF8_3BYTE_MAX) {
+		out[0] = (unsigned char)(UTF8_3BYTE_TAG |
+					 (codepoint >> UTF8_SHIFT_2));
+		out[1] = (unsigned char)(UTF8_CONT_TAG |
+					 ((codepoint >> UTF8_SHIFT_1) &
+					  UTF8_PAYLOAD_MASK));
+		out[2] = (unsigned char)(UTF8_CONT_TAG |
+					 (codepoint & UTF8_PAYLOAD_MASK));
+		len = 3;
 	} else {
-		dest[dest_idx++] = (char)(0xF0 | (codepoint >> 18));
-		dest[dest_idx++] = (char)(0x80 | ((codepoint >> 12) & 0x3F));
-		dest[dest_idx++] = (char)(0x80 | ((codepoint >> 6) & 0x3F));
-		dest[dest_idx++] = (char)(0x80 | (codepoint & 0x3F));
+		out[0] = (unsigned char)(UTF8_4BYTE_TAG |
+					 (codepoint >> UTF8_SHIFT_3));
+		out[1] = (unsigned char)(UTF8_CONT_TAG |
+					 ((codepoint >> UTF8_SHIFT_2) &
+					  UTF8_PAYLOAD_MASK));
+		out[2] = (unsigned char)(UTF8_CONT_TAG |
+					 ((codepoint >> UTF8_SHIFT_1) &
+					  UTF8_PAYLOAD_MASK));
+		out[3] = (unsigned char)(UTF8_CONT_TAG |
+					 (codepoint & UTF8_PAYLOAD_MASK));
+		len = 4;
 	}
-	return dest_idx;
+
+	if (dest_idx + len >= dest_len)
+		return dest_idx;
+
+	memcpy(dest + dest_idx, out, len);
+	return dest_idx + len;
 }
 
 static const char *
-decode_unicode_escape(const char *p, const char *end, char *dest,
+decode_unicode_escape(const char *cur, const char *end, char *dest,
 		      size_t *dest_idx, size_t dest_len)
 {
-	if (p + 4 >= end)
-		return p;
+	unsigned int codepoint;
+	if (cur + JSON_UNICODE_ESCAPE_LEN - 2 >= end)
+		return end;
+	if (!parse_hex4(cur + 1, &codepoint))
+		return cur + 4;
+	cur += 4;
 
-	char hex[5] = { p[1], p[2], p[3], p[4], '\0' };
-	unsigned int codepoint = (unsigned int)strtol(hex, NULL, HEX_RADIX);
-	p += 4;
-
-	/* Handle UTF-16 surrogate pairs for codepoints above U+FFFF */
-	if (codepoint >= 0xD800 && codepoint <= 0xDBFF && p + 6 < end &&
-	    p[1] == '\\' && p[2] == 'u') {
-		p += 2;
-		char hex2[5] = { p[1], p[2], p[3], p[4], '\0' };
-		unsigned int codepoint2 =
-			(unsigned int)strtol(hex2, NULL, HEX_RADIX);
-		p += 4;
-		if (codepoint2 >= 0xDC00 && codepoint2 <= 0xDFFF) {
-			codepoint = 0x10000 + ((codepoint - 0xD800) << 10) +
-				    (codepoint2 - 0xDC00);
+	/* Surrogate pair: only consume the second escape if it is a low surrogate */
+	if (codepoint >= UTF16_HIGH_MIN && codepoint <= UTF16_HIGH_MAX &&
+	    cur + JSON_UNICODE_ESCAPE_LEN < end && cur[1] == '\\' &&
+	    cur[2] == 'u') {
+		unsigned int low;
+		if (parse_hex4(cur + 3, &low) && low >= UTF16_LOW_MIN &&
+		    low <= UTF16_LOW_MAX) {
+			codepoint = UTF16_SUPPLEMENTARY_BASE +
+				    ((codepoint - UTF16_HIGH_MIN)
+				     << UTF16_HIGH_SHIFT) +
+				    (low - UTF16_LOW_MIN);
+			cur += JSON_UNICODE_ESCAPE_LEN;
 		}
 	}
 
 	*dest_idx = encode_utf8(codepoint, dest, *dest_idx, dest_len);
-	return p;
+	return cur;
 }
 
 static void
@@ -120,23 +188,23 @@ decode_json_string(const char *json, const jsmntok_t *tok, char *dest,
 		return;
 	}
 
-	const char *p = json + tok->start;
+	const char *cur = json + tok->start;
 	const char *end = json + tok->end;
 	size_t dest_idx = 0;
 
-	while (p < end && dest_idx < dest_len - 1) {
-		if (*p == '\\' && p + 1 < end) {
-			p++;
-			if (*p == 'u') {
-				p = decode_unicode_escape(p, end, dest,
-							  &dest_idx, dest_len);
+	while (cur < end && dest_idx < dest_len - 1) {
+		if (*cur == '\\' && cur + 1 < end) {
+			cur++;
+			if (*cur == 'u') {
+				cur = decode_unicode_escape(
+					cur, end, dest, &dest_idx, dest_len);
 			} else {
-				dest[dest_idx++] = decode_simple_escape(*p);
+				dest[dest_idx++] = decode_simple_escape(*cur);
 			}
 		} else {
-			dest[dest_idx++] = *p;
+			dest[dest_idx++] = *cur;
 		}
-		p++;
+		cur++;
 	}
 	dest[dest_idx] = '\0';
 }
@@ -147,17 +215,19 @@ token_to_int(const char *json, const jsmntok_t *tok, int *val_out)
 	if (tok->type != JSMN_PRIMITIVE && tok->type != JSMN_STRING)
 		return 0;
 
-	char temp[32] = { 0 };
+	char temp[JSON_NUMBER_BUF_SIZE] = { 0 };
 	int len = tok->end - tok->start;
 	if (len <= 0 || len >= (int)sizeof(temp))
 		return 0;
 
-	memcpy(temp, json + tok->start, len);
+	memcpy(temp, json + tok->start, (size_t)len);
 	temp[len] = '\0';
 
 	char *endptr = NULL;
+	errno = 0;
 	long val = strtol(temp, &endptr, STRING_BASE_DECIMAL);
-	if (endptr == temp)
+	if (endptr == temp || *endptr != '\0' || errno == ERANGE ||
+	    val < INT_MIN || val > INT_MAX)
 		return 0;
 
 	*val_out = (int)val;
@@ -204,27 +274,29 @@ parse_json_line(const char *line, Command *cmd)
 	jsmn_init(&parser);
 	int token_count = jsmn_parse(&parser, line, strlen(line), tokens,
 				     sizeof(tokens) / sizeof(tokens[0]));
-	if (token_count < 0 || tokens[0].type != JSMN_OBJECT)
+	if (token_count < 1 || tokens[0].type != JSMN_OBJECT)
 		return 0;
 
-	int i = 1;
-	for (int r = 0; r < tokens[0].size && i < token_count; r++) {
-		jsmntok_t *key_tok = &tokens[i];
-		jsmntok_t *val_tok = &tokens[i + 1];
+	int pos = 1;
+	for (int field = 0; field < tokens[0].size && pos + 1 < token_count;
+	     field++) {
+		const jsmntok_t *key_tok = &tokens[pos];
+		const jsmntok_t *val_tok = &tokens[pos + 1];
 
 		if (key_tok->type == JSMN_STRING) {
-			char key_str[64] = { 0 };
+			char key_str[JSON_KEY_BUF_SIZE] = { 0 };
 			int key_len = key_tok->end - key_tok->start;
 			if (key_len > 0 && key_len < (int)sizeof(key_str)) {
-				memcpy(key_str, line + key_tok->start, key_len);
+				memcpy(key_str, line + key_tok->start,
+				       (size_t)key_len);
 				key_str[key_len] = '\0';
 				parse_field_value(line, val_tok, key_str, cmd,
 						  action);
 			}
 		}
 
-		i = json_skip_token(tokens, i);
-		i = json_skip_token(tokens, i);
+		pos = json_skip_token(tokens, token_count, pos);
+		pos = json_skip_token(tokens, token_count, pos);
 	}
 
 	if (strcmp(action, "add") == 0) {
