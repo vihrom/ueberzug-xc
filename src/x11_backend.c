@@ -20,7 +20,7 @@ typedef enum {
 	DEFAULT_CELL_HEIGHT = 16,
 	COLOR_CHANNEL_MAX = 255,
 	BITS_PER_PIXEL_32 = 32,
-	ERROR_TEXT_SIZE = 256 
+	ERROR_TEXT_SIZE = 256
 } X11BackendConfig;
 
 static Display *display = NULL;
@@ -291,8 +291,8 @@ render_frame_to_window(const unsigned char *rgba_buf, int pixel_width,
 				      pixel_width * 4);
 	if (ximage) {
 		XInitImage(ximage);
-		XPutImage(display, win, draw_gc, ximage, 0, 0, 0, 0, pixel_width,
-			  pixel_height);
+		XPutImage(display, win, draw_gc, ximage, 0, 0, 0, 0,
+			  pixel_width, pixel_height);
 		XSync(display, False);
 		XDestroyImage(ximage);
 	} else {

@@ -18,7 +18,7 @@ typedef enum {
 	LINE_BUF_SIZE = 8192,
 	/* dest is PATH_MAX bytes; decoding stops at dest_len - 1 */
 	PATH_FILL_OVERFLOW = 4090, /* one more byte still fits */
-	PATH_FILL_EXACT = 4095     /* buffer is full, nothing more fits */
+	PATH_FILL_EXACT = 4095 /* buffer is full, nothing more fits */
 } TestConfig;
 
 /* Builds {"action":"add","path":"<fill 'a' chars><tail>"} into line. */
@@ -28,8 +28,8 @@ make_path_line(char *line, size_t line_size, size_t fill, const char *tail)
 	char path[PATH_MAX];
 	memset(path, 'a', fill);
 	path[fill] = '\0';
-	snprintf(line, line_size, "{\"action\":\"add\",\"path\":\"%s%s\"}", path,
-		 tail);
+	snprintf(line, line_size, "{\"action\":\"add\",\"path\":\"%s%s\"}",
+		 path, tail);
 }
 
 void
@@ -66,8 +66,9 @@ test_json_parse_remove(void)
 void
 test_json_parse_nested_and_extra(void)
 {
-	const char *line = "{\"action\":\"add\",\"meta\":{\"path\":\"/wrong.png\"},"
-			   "\"path\":\"/real.png\",\"width\":80,\"height\":60}";
+	const char *line =
+		"{\"action\":\"add\",\"meta\":{\"path\":\"/wrong.png\"},"
+		"\"path\":\"/real.png\",\"width\":80,\"height\":60}";
 	Command cmd;
 
 	TEST_ASSERT(parse_json_line(line, &cmd) == 1);
