@@ -11,7 +11,7 @@ TARGET = ueberzug-xc
 CC = cc
 STDFLAG = -std=c11
 
-INCS = -Iinclude -I${X11INC}
+INCS = -Isrc -Iinclude -I${X11INC}
 LIBS = -L${X11LIB} -lX11 -lm
 
 BASE_CFLAGS = ${STDFLAG} -Wall -Wextra -Wpedantic -Wshadow -Werror
@@ -19,7 +19,6 @@ BASE_CFLAGS = ${STDFLAG} -Wall -Wextra -Wpedantic -Wshadow -Werror
 # Default mode is PROD
 MODE = PROD
 
-# Flag definitions for each mode
 PROD_CFLAGS = ${BASE_CFLAGS} -O2 -DNDEBUG -fstack-protector-strong -D_FORTIFY_SOURCE=3 -fPIE -flto
 PROD_LDFLAGS = ${LIBS} -pie -s -Wl,-z,relro,-z,now -flto
 

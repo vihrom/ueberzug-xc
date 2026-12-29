@@ -1,49 +1,58 @@
 include config.mk
 
-SRC = main.c x11_backend.c json_parser.c image_cache.c gif_loader.c stb_impl.c
-OBJ = ${SRC:.c=.o}
+SRC_DIR   = src
+BUILD_DIR = build
 
-TEST_SRC = tests.c x11_backend.c json_parser.c image_cache.c gif_loader.c stb_impl.c
-TEST_OBJ = ${TEST_SRC:.c=.o}
-TEST_TARGET = test_runner
+MAIN_SRC      = main.c
+LIB_SRC       = x11_backend.c json_parser.c image_cache.c gif_loader.c stb_impl.c
+TEST_MAIN_SRC = tests.c
 
-all: ${TARGET}
+MAIN_OBJ = $(MAIN_SRC:%.c=$(BUILD_DIR)/%.o)
+LIB_OBJ  = $(LIB_SRC:%.c=$(BUILD_DIR)/%.o)
+TEST_OBJ = $(TEST_MAIN_SRC:%.c=$(BUILD_DIR)/%.o)
+OBJ      = $(MAIN_OBJ) $(LIB_OBJ)
 
-${OBJ}: config.mk
-${TEST_OBJ}: config.mk
+TEST_TARGET = $(BUILD_DIR)/test_runner
 
-.c.o:
-	${CC} -c ${CFLAGS} ${INCS} $<
+all: $(TARGET)
 
-stb_impl.o: stb_impl.c
-	${CC} -c ${CFLAGS} -Wno-unused-but-set-variable ${INCS} $< -o $@
+$(TARGET): $(OBJ)
+	$(CC) -o $@ $(OBJ) $(LDFLAGS)
 
-${TARGET}: ${OBJ}
-	${CC} -o $@ ${OBJ} ${LDFLAGS}
+$(TEST_TARGET): $(TEST_OBJ) $(LIB_OBJ)
+	$(CC) -o $@ $(TEST_OBJ) $(LIB_OBJ) $(LDFLAGS)
 
-${TEST_TARGET}: ${TEST_OBJ}
-	${CC} -o $@ ${TEST_OBJ} ${LDFLAGS}
+$(BUILD_DIR)/%.o: $(SRC_DIR)/%.c config.mk | $(BUILD_DIR)
+	$(CC) -c $(CFLAGS) $(INCS) -MMD -MP $< -o $@
 
-test: all ${TEST_TARGET}
-	./${TEST_TARGET}
-	chmod +x integration_test.sh
+# stb sources are third-party style code, so they get one extra warning suppression
+$(BUILD_DIR)/stb_impl.o: $(SRC_DIR)/stb_impl.c config.mk | $(BUILD_DIR)
+	$(CC) -c $(CFLAGS) -Wno-unused-but-set-variable $(INCS) -MMD -MP $< -o $@
+
+$(BUILD_DIR):
+	mkdir -p $@
+
+test: all $(TEST_TARGET)
+	$(TEST_TARGET)
 	./integration_test.sh
 
 clean:
-	rm -f ${TARGET} ${OBJ} ${TEST_TARGET} ${TEST_OBJ}
+	rm -rf $(BUILD_DIR) $(TARGET)
 
 install: all
-	mkdir -p ${DESTDIR}${PREFIX}/bin
-	cp -f ${TARGET} ${DESTDIR}${PREFIX}/bin
-	chmod 755 ${DESTDIR}${PREFIX}/bin/${TARGET}
-	ln -sf ${TARGET} ${DESTDIR}${PREFIX}/bin/ueberzug
-	mkdir -p ${DESTDIR}${MANPREFIX}/man1
-	cp -f ${TARGET}.1 ${DESTDIR}${MANPREFIX}/man1 2>/dev/null || true
-	chmod 644 ${DESTDIR}${MANPREFIX}/man1/${TARGET}.1 2>/dev/null || true
+	mkdir -p $(DESTDIR)$(PREFIX)/bin
+	cp -f $(TARGET) $(DESTDIR)$(PREFIX)/bin
+	chmod 755 $(DESTDIR)$(PREFIX)/bin/$(TARGET)
+	ln -sf $(TARGET) $(DESTDIR)$(PREFIX)/bin/ueberzug
+	mkdir -p $(DESTDIR)$(MANPREFIX)/man1
+	cp -f $(TARGET).1 $(DESTDIR)$(MANPREFIX)/man1 2>/dev/null || true
+	chmod 644 $(DESTDIR)$(MANPREFIX)/man1/$(TARGET).1 2>/dev/null || true
 
 uninstall:
-	rm -f ${DESTDIR}${PREFIX}/bin/${TARGET}
-	rm -f ${DESTDIR}${PREFIX}/bin/ueberzug
-	rm -f ${DESTDIR}${MANPREFIX}/man1/${TARGET}.1
+	rm -f $(DESTDIR)$(PREFIX)/bin/$(TARGET)
+	rm -f $(DESTDIR)$(PREFIX)/bin/ueberzug
+	rm -f $(DESTDIR)$(MANPREFIX)/man1/$(TARGET).1
 
-.PHONY: all clean install uninstall test
+-include $(OBJ:.o=.d) $(TEST_OBJ:.o=.d)
+
+.PHONY: all test clean install uninstall
