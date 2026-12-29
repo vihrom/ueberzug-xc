@@ -143,13 +143,14 @@ main(void)
 
 		if (pfd.revents & POLLIN) {
 			char chunk[READ_CHUNK_SIZE];
-			ssize_t n = read(STDIN_FILENO, chunk, sizeof(chunk));
-			if (n <= 0) {
+			ssize_t bytes_read =
+				read(STDIN_FILENO, chunk, sizeof(chunk));
+			if (bytes_read <= 0) {
 				break; // EOF or error
 			}
 
 			if (append_to_buffer(&line_buf, &buf_cap, &buf_len,
-					     chunk, n) < 0) {
+					     chunk, bytes_read) < 0) {
 				break; // OOM on realloc
 			}
 		}
