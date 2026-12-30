@@ -1,8 +1,9 @@
-%[ -e /tmp/lf-ueberzug-pipe ] || mkfifo /tmp/lf-ueberzug-pipe
+%pkill -x ueberzug-xc 2>/dev/null; [ -p /tmp/lf-ueberzug-pipe ] || mkfifo /tmp/lf-ueberzug-pipe; ueberzug-xc /tmp/lf-ueberzug-pipe >/dev/null 2>&1 &
 
-%tail -f /tmp/lf-ueberzug-pipe | ueberzug-xc &
-
-cmd on-quit %[ rm -f /tmp/lf-ueberzug-pipe ]
+cmd on-quit &{{
+    pkill -x ueberzug-xc 2>/dev/null
+    rm -f /tmp/lf-ueberzug-pipe
+}}
 
 set previewer ~/.config/lf/preview
 set cleaner ~/.config/lf/cleaner
