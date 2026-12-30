@@ -1,8 +1,10 @@
+#include <fcntl.h>
 #include <poll.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+#include <errno.h>
 
 #include "json_parser.h"
 #include "x11_backend.h"
@@ -67,7 +69,7 @@ process_buffer_lines(char *line_buf, size_t *buf_len, struct pollfd *pfd)
 
 	while ((newline = strchr(line_start, '\n')) != NULL) {
 		*newline = '\0';
-		char *current_line = line_start;
+		const char *current_line = line_start;
 		line_start = newline + 1;
 
 		int has_more = (poll(pfd, 1, POLL_TIMEOUT_IMMEDIATE) > 0 &&
@@ -98,67 +100,97 @@ process_buffer_lines(char *line_buf, size_t *buf_len, struct pollfd *pfd)
 	}
 }
 
-int
-main(void)
+static int
+open_input(int argc, char *argv[])
 {
-	if (!x11_init()) {
-		fprintf(stderr, "Failed to initialize X11 display\n");
-		return EXIT_FAILURE;
-	}
+	/* "layer" (ranger-style) and no argument mean stdin */
+	if (argc < 2 || strcmp(argv[1], "layer") == 0)
+		return STDIN_FILENO;
+	/* O_RDWR keeps the FIFO open, so EOF does not arrive between writers */
+	return open(argv[1], O_RDWR);
+}
 
+static void
+close_input(int input_fd)
+{
+	if (input_fd != STDIN_FILENO)
+		close(input_fd);
+}
+
+/* Returns -1 on EOF, read error or OOM; 0 otherwise. */
+static int
+read_input(int input_fd, char **line_buf, size_t *buf_cap, size_t *buf_len)
+{
+	char chunk[READ_CHUNK_SIZE];
+	ssize_t bytes_read = read(input_fd, chunk, sizeof(chunk));
+	if (bytes_read <= 0)
+		return -1;
+
+	if (append_to_buffer(line_buf, buf_cap, buf_len, chunk, bytes_read) < 0)
+		return -1;
+	return 0;
+}
+
+static int
+run_event_loop(int input_fd)
+{
 	size_t buf_cap = INITIAL_BUF_SIZE;
 	size_t buf_len = 0;
 	char *line_buf = malloc(buf_cap);
-	if (!line_buf) {
-		x11_cleanup();
+	if (!line_buf)
 		return EXIT_FAILURE;
-	}
 
-	struct pollfd pfd;
-	pfd.fd = STDIN_FILENO;
-	pfd.events = POLLIN;
+	struct pollfd pfd = { .fd = input_fd, .events = POLLIN };
 
-	int running = 1;
-	while (running) {
-		/* Use GIF frame delay as poll timeout if animation is active, else block infinitely */
+	while (1) {
+		/* GIF frame delay is the poll timeout while animating, else block */
 		int gif_delay = x11_get_next_frame_delay();
-		int poll_timeout = (gif_delay > 0) ? gif_delay :
-						     POLL_TIMEOUT_INFINITE;
+		int timeout = gif_delay > 0 ? gif_delay : POLL_TIMEOUT_INFINITE;
 
-		int ret = poll(&pfd, 1, poll_timeout);
+		int ret = poll(&pfd, 1, timeout);
 		if (ret < 0) {
-			break; // Interrupted or error
+			if (errno == EINTR)
+				continue;
+			break;
 		}
-
 		if (ret == 0) {
-			if (gif_delay > 0) {
-				x11_step_gif_frame();
-			}
+			x11_step_gif_frame();
 			continue;
 		}
 
-		if (pfd.revents & (POLLHUP | POLLERR)) {
-			running = 0;
-		}
-
-		if (pfd.revents & POLLIN) {
-			char chunk[READ_CHUNK_SIZE];
-			ssize_t bytes_read =
-				read(STDIN_FILENO, chunk, sizeof(chunk));
-			if (bytes_read <= 0) {
-				break; // EOF or error
-			}
-
-			if (append_to_buffer(&line_buf, &buf_cap, &buf_len,
-					     chunk, bytes_read) < 0) {
-				break; // OOM on realloc
-			}
-		}
+		if ((pfd.revents & POLLIN) &&
+		    read_input(input_fd, &line_buf, &buf_cap, &buf_len) < 0)
+			break;
 
 		process_buffer_lines(line_buf, &buf_len, &pfd);
+
+		/* Process whatever arrived with the hangup, then stop */
+		if (pfd.revents & (POLLHUP | POLLERR))
+			break;
 	}
 
 	free(line_buf);
-	x11_cleanup();
 	return EXIT_SUCCESS;
+}
+
+int
+main(int argc, char *argv[])
+{
+	int input_fd = open_input(argc, argv);
+	if (input_fd < 0) {
+		perror("open input");
+		return EXIT_FAILURE;
+	}
+
+	if (!x11_init()) {
+		fprintf(stderr, "Failed to initialize X11 display\n");
+		close_input(input_fd);
+		return EXIT_FAILURE;
+	}
+
+	int status = run_event_loop(input_fd);
+
+	x11_cleanup();
+	close_input(input_fd);
+	return status;
 }
