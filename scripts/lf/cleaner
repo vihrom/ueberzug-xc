@@ -1,2 +1,3 @@
-#!/bin/bash
-printf '{"action": "remove"}\n' > /tmp/lf-ueberzug-pipe
+#!/bin/sh
+[ -p /tmp/lf-ueberzug-pipe ] && timeout 1 sh -c 'printf "%s\n" "{\"action\": \"remove\"}" > /tmp/lf-ueberzug-pipe'
+exit 0

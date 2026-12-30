@@ -4,12 +4,15 @@ width="$2"
 height="$3"
 x="$4"
 y="$5"
+pipe=/tmp/lf-ueberzug-pipe
 
 mime=$(file --mime-type -Lb "$file")
 
 if [[ "$mime" == image/* ]]; then
-    printf '{"action": "add", "identifier": "lf-preview", "path": "%s", "x": %d, "y": %d, "width": %d, "height": %d}\n' \
-        "$file" "$x" "$y" "$width" "$height" > /tmp/lf-ueberzug-pipe
+    json=$(printf '{"action": "add", "identifier": "lf-preview", "path": "%s", "x": %d, "y": %d, "width": %d, "height": %d}' \
+        "$file" "$x" "$y" "$width" "$height")
+    # Without a reader the FIFO write blocks; the timeout keeps lf from hanging
+    [[ -p $pipe ]] && timeout 1 bash -c 'printf "%s\n" "$1" > "$2"' _ "$json" "$pipe"
     exit 1
 fi
 
