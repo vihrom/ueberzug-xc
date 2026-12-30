@@ -1,7 +1,9 @@
 #include "image_cache.h"
 
 #include <errno.h>
+#include <inttypes.h>
 #include <limits.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -16,32 +18,40 @@
 #define PATH_MAX 4096
 #endif
 
-typedef enum {
-	DJB2_INIT_HASH = 5381,
-	DJB2_SHIFTS = 5,
-	CACHE_DIR_PERMS = 0700,
-	CHANNELS_RGBA = 4
-} ImageCacheConfig;
+/* Bump when resize or encoding changes so old cache entries are ignored */
+#define CACHE_VERSION "v2"
+
+typedef enum { CACHE_DIR_PERMS = 0700, CHANNELS_RGBA = 4 } ImageCacheConfig;
+
+static const uint64_t FNV_OFFSET_BASIS_64 = 0xcbf29ce484222325ULL;
+static const uint64_t FNV_PRIME_64 = 0x100000001b3ULL;
 
 static unsigned char *gbuf = NULL;
 static size_t gbuf_cap = 0;
 
-/* DJB2 string hashing algorithm combined with file mtime and dimensions */
-unsigned long
+static uint64_t
+fnv1a_update(uint64_t hash, const void *data, size_t len)
+{
+	const unsigned char *bytes = data;
+	for (size_t i = 0; i < len; i++) {
+		hash ^= bytes[i];
+		hash *= FNV_PRIME_64;
+	}
+	return hash;
+}
+
+/* FNV-1a over cache version, path and each metadata field separately (no struct padding) */
+uint64_t
 hash_config(const char *path, const CacheMeta *meta)
 {
-	unsigned long hash = DJB2_INIT_HASH;
-	int c;
+	uint64_t hash = FNV_OFFSET_BASIS_64;
 
-	if (path) {
-		while ((c = (int)((unsigned char)*path++)))
-			hash = ((hash << DJB2_SHIFTS) + hash) +
-			       (unsigned long)c;
-	}
-
-	hash = ((hash << DJB2_SHIFTS) + hash) + (unsigned long)meta->mtime;
-	hash = ((hash << DJB2_SHIFTS) + hash) + (unsigned long)meta->width;
-	hash = ((hash << DJB2_SHIFTS) + hash) + (unsigned long)meta->height;
+	hash = fnv1a_update(hash, CACHE_VERSION, sizeof(CACHE_VERSION));
+	if (path)
+		hash = fnv1a_update(hash, path, strlen(path));
+	hash = fnv1a_update(hash, &meta->mtime, sizeof(meta->mtime));
+	hash = fnv1a_update(hash, &meta->width, sizeof(meta->width));
+	hash = fnv1a_update(hash, &meta->height, sizeof(meta->height));
 	return hash;
 }
 
@@ -159,11 +169,11 @@ load_or_render_image(const char *path, long mtime, int target_width,
 	CacheMeta meta = { .mtime = mtime,
 			   .width = target_width,
 			   .height = target_height };
-	unsigned long cache_hash = hash_config(path, &meta);
+	uint64_t cache_hash = hash_config(path, &meta);
 
 	char cache_path[PATH_MAX];
-	if (snprintf(cache_path, sizeof(cache_path), "%s/%lu.png", cache_dir,
-		     cache_hash) >= (int)sizeof(cache_path)) {
+	if (snprintf(cache_path, sizeof(cache_path), "%s/%016" PRIx64 ".png",
+		     cache_dir, cache_hash) >= (int)sizeof(cache_path)) {
 		return NULL;
 	}
 

@@ -168,9 +168,9 @@ test_hash_config(void)
 	CacheMeta meta2 = { .mtime = 12345678, .width = 100, .height = 200 };
 	CacheMeta meta3 = { .mtime = 12345678, .width = 101, .height = 200 };
 
-	unsigned long h1 = hash_config("/tmp/test.png", &meta1);
-	unsigned long h2 = hash_config("/tmp/test.png", &meta2);
-	unsigned long h3 = hash_config("/tmp/test.png", &meta3);
+	uint64_t h1 = hash_config("/tmp/test.png", &meta1);
+	uint64_t h2 = hash_config("/tmp/test.png", &meta2);
+	uint64_t h3 = hash_config("/tmp/test.png", &meta3);
 
 	TEST_ASSERT(h1 == h2);
 	TEST_ASSERT(h1 != h3);
