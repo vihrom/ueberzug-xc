@@ -97,7 +97,7 @@ get_argb_visual(Display *dpy, int scr, int *out_depth)
 static Window
 get_parent_window(void)
 {
-	char *window_id_str = getenv("WINDOWID");
+	const char *window_id_str = getenv("WINDOWID");
 	if (window_id_str && *window_id_str != '\0') {
 		char *endptr = NULL;
 		long wid = strtol(window_id_str, &endptr, STRING_BASE_DECIMAL);
