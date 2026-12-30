@@ -1,58 +1,75 @@
 ueberzug-xc
 ===========
-A lightweight, high-performance X11 image drawing tool written in pure C. It acts as a drop-in replacement for the original Ueberzug tool.
+![ueberzug-xc screenshot](screenshot.jpg)
+
+A lightweight, high-performance X11 image drawing tool written in pure C.
+It acts as a drop-in replacement for the original Ueberzug tool.
 
 
 Dependencies
 ------------
-The project is self-contained and only requires the core X11 development library.
+Only the X11 development library (libX11) is required.
 
 
 Installation
 ------------
-To compile the binary and install it along with a `ueberzug` symlink into `/usr/local/bin`:
+Build the binary:
 
-	make clean install
+	make
+
+Install it along with a `ueberzug` symlink into `/usr/local/bin`:
+
+	sudo make install
 
 To customize the compiler, paths, or flags, edit `config.mk` before building.
 
 
-Integration with Ranger
-------------------------
-Since `ueberzug-xc` installs a `ueberzug` symlink into your `$PATH`, it works out of the box with the Ranger file manager without any external wrapper scripts.
+Usage
+-----
+The program reads JSON commands, one per line, from stdin or from a FIFO given as the first argument:
 
-Just enable the `ueberzug` preview method in your `~/.config/ranger/rc.conf`:
+	ueberzug-xc /tmp/lf-ueberzug-pipe
+
+Running it without an argument, or with `layer` (ranger-style), reads stdin.
+
+
+Integration with Ranger
+-----------------------
+The `ueberzug` symlink works with Ranger without any wrapper scripts.
+Enable the `ueberzug` preview method in `~/.config/ranger/rc.conf`:
 
 	set preview_images true
 	set preview_images_method ueberzug
 
 
 Integration with lf
-------------------------------
-The `scripts/` directory contains ready-to-use configuration files and scripts for the `lf` file manager. 
+-------------------
+The `scripts/lf/` directory contains the `lfrc`, `preview` and `cleaner` files. 
+Link them into your lf configuration directory:
 
-1. Copy the preview scripts to your `lf` configuration folder:
+	mkdir -p ~/.config/lf
+	ln -sf "$PWD/scripts/lf/lfrc"    ~/.config/lf/lfrc
+	ln -sf "$PWD/scripts/lf/preview" ~/.config/lf/preview
+	ln -sf "$PWD/scripts/lf/cleaner" ~/.config/lf/cleaner
 
-	```bash
-	cp scripts/preview.sh scripts/cleaner.sh ~/.config/lf/
-	chmod +x ~/.config/lf/preview.sh ~/.config/lf/cleaner.sh
-	```
+The `lfrc` starts `ueberzug-xc` with the FIFO path `/tmp/lf-ueberzug-pipe` and stops it on quit.
 
-2. Append the contents of `scripts/lfrc` to your `~/.config/lf/lfrc`:
-
-	```bash
-	cat scripts/lfrc >> ~/.config/lf/lfrc
-	```
 
 Other file managers
 -------------------
-Integration with yazi and nnn works, but window coordinates and rendering can be a bit quirky. The issue is known — we'll fix it if we ever get around to it (which is not guaranteed, feeling lazy for now).
+Integration with yazi and nnn works, but window coordinates and rendering
+can be a bit quirky. The issue is known; a fix is not scheduled. 
+With nnn inside tmux, the preview can end up at the
+wrong position
 
 
 Using inside tmux
 -----------------
-Since `ueberzug-xc` relies on X11 window placement and handles, it needs to access the correct environment variables from inside your terminal multiplexer.
+`ueberzug-xc` relies on X11 window placement via `WINDOWID`, so the
+environment variables must be forwarded into new panes and windows.
+Add this line to `~/.tmux.conf`:
 
-Add the following line to your `~/.tmux.conf` to ensure environment variables are properly forwarded when creating new panes or windows:
+	set -g update-environment "DISPLAY WINDOWID XAUTHORITY"
 
-	set -g update-environment "DISPLAY WINDOWID SSH_CONNECTION XAUTHORITY"
+Panes that already exist keep their old `WINDOWID`; open a new pane
+after changing the setting.
