@@ -194,7 +194,7 @@ gif_get_next_delay(const GifAnim *anim)
 }
 
 const unsigned char *
-gif_get_current_frame(GifAnim *anim)
+gif_get_current_frame(const GifAnim *anim)
 {
 	if (!anim || !anim->frames)
 		return NULL;

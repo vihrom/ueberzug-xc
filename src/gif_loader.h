@@ -21,7 +21,7 @@ void gif_free(GifAnim *anim);
 int gif_get_next_delay(const GifAnim *anim);
 
 /* Get raw RGBA buffer for the current GIF frame */
-const unsigned char *gif_get_current_frame(GifAnim *anim);
+const unsigned char *gif_get_current_frame(const GifAnim *anim);
 
 /* Advance GIF animation to the next frame */
 void gif_step_frame(GifAnim *anim);
